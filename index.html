@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Referrer Leak Capture</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; line-height: 1.45; margin: 2rem; max-width: 900px; }
+    code, pre { background: #f5f5f5; padding: .25rem .4rem; border-radius: 4px; }
+    .box { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+    .ok { color: #0a7; font-weight: 700; }
+    .warn { color: #b65; font-weight: 700; }
+    .muted { color:#666; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  </style>
+</head>
+<body>
+  <h1>Referrer Leak Capture</h1>
+  <p class="muted">
+    This page displays what your browser sent as the <code>document.referrer</code> when you arrived here.
+    If you clicked here from a Reddit search results page, and Reddit’s policy allows it, the referrer can include your full search URL (including <code>?q=...</code>).
+  </p>
+
+  <div class="box">
+    <h2>Referrer seen by this page</h2>
+    <pre id="ref" class="mono">(loading…)</pre>
+  </div>
+
+  <div class="box">
+    <h2>Parsed query parameter from referrer (<code>q</code>)</h2>
+    <p id="status" class="muted">(waiting…)</p>
+    <pre id="qval" class="mono"></pre>
+  </div>
+
+  <div class="box">
+    <h2>Environment & Referrer-Policy Signals</h2>
+    <ul>
+      <li>Navigator userAgent: <span class="mono" id="ua"></span></li>
+      <li>Referrer Policy applied to this page: <span class="mono" id="rp">n/a</span></li>
+    </ul>
+    <p class="muted">Note: The referrer value is governed by the <em>source</em> page’s Referrer-Policy (e.g., <code>unsafe-url</code>, <code>origin-when-cross-origin</code>, <code>strict-origin-when-cross-origin</code>).</p>
+  </div>
+
+  <div class="box">
+    <h2>Optional: Send a JSON record to your webhook</h2>
+    <p class="muted">Set <code>WEBHOOK_URL</code> below to a collector (e.g., <a href="https://webhook.site/" target="_blank" rel="noreferrer">webhook.site</a>). If set, this page will POST a JSON payload with the referrer, timestamp, and parsed <code>q</code>.</p>
+    <pre class="mono" id="post-status">Webhook disabled (no URL set)</pre>
+  </div>
+
+  <script>
+    // ===========================
+    // CONFIG — put your webhook here (optional)
+    // e.g. "https://webhook.site/your-uuid" or your own endpoint
+    const WEBHOOK_URL = ""; // leave empty to disable
+    // ===========================
+
+    const ref = document.referrer || "";
+    const refPre = document.getElementById("ref");
+    const qPre = document.getElementById("qval");
+    const statusEl = document.getElementById("status");
+    const uaEl = document.getElementById("ua");
+    const rpEl = document.getElementById("rp");
+    const postStatus = document.getElementById("post-status");
+
+    // Display basic signals
+    refPre.textContent = ref || "(no referrer was provided)";
+    uaEl.textContent = navigator.userAgent || "unknown";
+
+    // This page's own referrer policy (not decisive for what we receive, but shown for transparency)
+    try {
+      const meta = Array.from(document.getElementsByTagName("meta"))
+        .find(m => (m.httpEquiv || "").toLowerCase() === "referrer");
+      rpEl.textContent = meta ? (meta.content || "(empty)") : "(none declared)";
+    } catch (_) {}
+
+    // Parse ?q= from referrer, if present
+    let qVal = "";
+    try {
+      if (ref) {
+        const u = new URL(ref);
+        qVal = u.searchParams.get("q") || "";
+      }
+    } catch (_) {}
+
+    if (qVal) {
+      statusEl.innerHTML = '<span class="ok">Found <code>q</code> in referrer</span>';
+      qPre.textContent = qVal;
+    } else {
+      statusEl.innerHTML = '<span class="warn">No <code>q</code> parameter present in referrer (it may be stripped by Referrer-Policy)</span>';
+      qPre.textContent = "";
+    }
+
+    // Optionally ship a JSON record server-side
+    (async () => {
+      if (!WEBHOOK_URL) return;
+      const payload = {
+        received_at: new Date().toISOString(),
+        location_href: window.location.href,
+        document_referrer: ref,
+        parsed_q: qVal,
+        user_agent: navigator.userAgent
+      };
+      try {
+        // Use keepalive so the POST isn’t dropped on quick navigations; no-cors so it works on generic endpoints.
+        await fetch(WEBHOOK_URL, {
+          method: "POST",
+          mode: "no-cors",
+          keepalive: true,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        postStatus.textContent = "Posted JSON payload to webhook (no-cors; check your collector).";
+      } catch (e) {
+        postStatus.textContent = "Failed to post to webhook: " + (e && e.message ? e.message : e);
+      }
+    })();
+  </script>
+</body>
+</html>
